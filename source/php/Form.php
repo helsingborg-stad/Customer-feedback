@@ -12,6 +12,11 @@ class Form
 {
     private string $sidebarId = 'content-area-bottom';
 
+    /**
+     * Blade engine reused for the lifetime of the current request.
+     */
+    private static $bladeEngine = null;
+
     public function addHooks(): void
     {
         add_action('customer-feedback', array($this, 'appendForm'));
@@ -88,7 +93,13 @@ class Form
     {
         // Fetch form labels and text fields
         $getField = static function ($key, $default = '', $postId = 'option') {
-            return function_exists('get_field') && !empty(get_field($key, $postId)) ? get_field($key, $postId) : $default;
+            if (!function_exists('get_field')) {
+                return $default;
+            }
+
+            $value = get_field($key, $postId);
+
+            return !empty($value) ? $value : $default;
         };
 
         $formData = [
@@ -219,6 +230,7 @@ class Form
         if (!class_exists(ComponentLibraryInit::class)) {
             return false;
         }
-        return (new ComponentLibraryInit([]))->getEngine();
+
+        return self::$bladeEngine ??= (new ComponentLibraryInit([]))->getEngine();
     }
 }

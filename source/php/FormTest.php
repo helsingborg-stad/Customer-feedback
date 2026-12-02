@@ -18,6 +18,16 @@ namespace {
         }
     }
 
+    if (!function_exists('get_field')) {
+        function get_field($key, $postId = false)
+        {
+            $GLOBALS['customerFeedbackTestGetFieldCalls'][$key . '|' . $postId] =
+                ($GLOBALS['customerFeedbackTestGetFieldCalls'][$key . '|' . $postId] ?? 0) + 1;
+
+            return $GLOBALS['customerFeedbackTestFields'][$key] ?? null;
+        }
+    }
+
     if (!function_exists('get_terms')) {
         function get_terms($args = [])
         {
@@ -45,7 +55,28 @@ namespace CustomerFeedback {
 
         protected function tearDown(): void
         {
-            unset($GLOBALS['customerFeedbackTestTerms']);
+            unset(
+                $GLOBALS['customerFeedbackTestTerms'],
+                $GLOBALS['customerFeedbackTestFields'],
+                $GLOBALS['customerFeedbackTestGetFieldCalls'],
+            );
+        }
+
+        public function testGetFieldIsCalledOncePerKey(): void
+        {
+            $GLOBALS['customerFeedbackTestFields'] = [
+                'customer_feedback_main_question_text' => 'Custom question',
+            ];
+            $GLOBALS['customerFeedbackTestGetFieldCalls'] = [];
+
+            $data = (new Form())->getFormData();
+
+            $this->assertSame('Custom question', $data['question']->title);
+            $this->assertSame('Answer the question to help us improve our information.', $data['question']->description);
+            $this->assertNotEmpty($GLOBALS['customerFeedbackTestGetFieldCalls']);
+            foreach ($GLOBALS['customerFeedbackTestGetFieldCalls'] as $key => $count) {
+                $this->assertSame(1, $count, "get_field called {$count} times for {$key}");
+            }
         }
 
         public function testCommentHelperTextAndPlaceholderAreStrings(): void
