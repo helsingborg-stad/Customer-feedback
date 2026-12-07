@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace {
     if (!function_exists('__')) {
         function __($text, $domain = 'default')
@@ -34,12 +36,12 @@ namespace CustomerFeedback\Tests {
             $app->enqueueScripts();
             $app->adminEnqueue();
 
-            self::assertSame('js-customer-feedbackjs', $wp->methodCalls['wpRegisterScript'][0][0]);
-            self::assertSame('js-customer-feedbackjs', $wp->methodCalls['wpEnqueueScript'][0][0]);
-            self::assertSame('feedback', $wp->methodCalls['wpLocalizeScript'][0][1]);
-            self::assertCount(3, $wp->methodCalls['wpLocalizeScript'][0][2]);
-            self::assertCount(2, $wp->methodCalls['wpRegisterStyle']);
-            self::assertCount(2, $wp->methodCalls['wpEnqueueStyle']);
+            static::assertSame('js-customer-feedbackjs', $wp->methodCalls['wpRegisterScript'][0][0]);
+            static::assertSame('js-customer-feedbackjs', $wp->methodCalls['wpEnqueueScript'][0][0]);
+            static::assertSame('feedback', $wp->methodCalls['wpLocalizeScript'][0][1]);
+            static::assertCount(3, $wp->methodCalls['wpLocalizeScript'][0][2]);
+            static::assertCount(2, $wp->methodCalls['wpRegisterStyle']);
+            static::assertCount(2, $wp->methodCalls['wpEnqueueStyle']);
         }
     }
 }
