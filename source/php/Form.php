@@ -12,6 +12,11 @@ class Form
 {
     private string $sidebarId = 'content-area-bottom';
 
+    /**
+     * Blade engine reused for the lifetime of the current request.
+     */
+    private static $bladeEngine = null;
+
     public function addHooks(): void
     {
         add_action('customer-feedback', array($this, 'appendForm'));
@@ -88,7 +93,13 @@ class Form
     {
         // Fetch form labels and text fields
         $getField = static function ($key, $default = '', $postId = 'option') {
-            return function_exists('get_field') && !empty(get_field($key, $postId)) ? get_field($key, $postId) : $default;
+            if (!function_exists('get_field')) {
+                return $default;
+            }
+
+            $value = get_field($key, $postId);
+
+            return !empty($value) ? $value : $default;
         };
 
         $formData = [
@@ -102,14 +113,14 @@ class Form
 
                 'comment' => (object) [
                     'label' => __('How can we make the information better?', 'customer-feedback'),
-                    'explain' => false,
-                    'placeholder' => false,
+                    'explain' => '',
+                    'placeholder' => '',
                     'error' => __('Please enter a comment of minimum 15 characters.', 'customer-feedback'),
                 ],
 
                 'email' => (object) [
                     'label' => __('Email address', 'customer-feedback'),
-                    'explain' => false,
+                    'explain' => '',
                     'error' => __('Please enter a valid email address.', 'customer-feedback'),
                     'placeholder' => __('email@example.com', 'customer-feedback'),
                 ],
@@ -150,6 +161,7 @@ class Form
             foreach ($topics as $topic) {
                 $formData['topics'][] = (object) [
                     'id' => $topic->term_id,
+                    'value' => (string) $topic->term_id,
                     'name' => $topic->name,
                     'description' => $topic->description,
                     'feedbackCapability' => $getField('topic_feedback_capability', '', 'feedback_topic_' . $topic->term_id) ?: '1',
@@ -218,6 +230,7 @@ class Form
         if (!class_exists(ComponentLibraryInit::class)) {
             return false;
         }
-        return (new ComponentLibraryInit([]))->getEngine();
+
+        return self::$bladeEngine ??= (new ComponentLibraryInit([]))->getEngine();
     }
 }

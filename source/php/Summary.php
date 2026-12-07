@@ -13,7 +13,6 @@ class Summary
         add_action('admin_menu', array($this, 'addPage'));
 
         // Cron stuff
-        add_filter('cron_schedules', array($this, 'cronSchedules'));
         add_action('customer-feedback/email_summary', array($this, 'emailSummary'), 10, 2);
 
         // Schedule on save
@@ -34,46 +33,145 @@ class Summary
         wp_unschedule_hook('customer-feedback/email_summary');
         wp_clear_scheduled_hook('customer-feedback/email_summary');
 
-        $summaries = get_field('customer_feedback_summary', 'option');
-
-        if (empty($summaries)) {
-            return;
-        }
-
-        foreach ($summaries as $summary) {
-            wp_schedule_event(
-                strtotime('tomorrow midnight -3 hour'),
-                $summary['interval'],
-                'customer-feedback/email_summary',
-                array(
-                    $summary['email_address'],
-                    $summary['interval'],
-                ),
-            );
-        }
+        $this->scheduleNextSummary($this->getSummaryRecipients());
     }
 
     /**
-     * Add weekly and monthly schedules to cron
-     * @param  array $schedules
-     * @return array
+     * Group summary recipients by interval and remove invalid entries.
+     *
+     * @return array<string, array<int, string>>
      */
-    public function cronSchedules($schedules)
+    private function getSummaryRecipients(): array
     {
-        $schedules['weekly'] = array(
-            'interval' => 604800,
-            'display' => __('weekly', 'customer-feedback'),
-        );
+        $summaries = get_field('customer_feedback_summary', 'option');
 
-        $schedules['monthly'] = array(
-            'interval' => 2592000,
-            'display' => __('monthly', 'customer-feedback'),
-        );
+        if (empty($summaries)) {
+            return array();
+        }
 
-        return $schedules;
+        $recipients = array();
+
+        foreach ($summaries as $summary) {
+            if (empty($summary['email_address']) || empty($summary['interval'])) {
+                continue;
+            }
+
+            $recipients[$summary['interval']][] = $summary['email_address'];
+        }
+
+        return $recipients;
     }
 
-    public function emailSummary($email, $interval)
+    /**
+     * Schedule the next due summary event. There is only one pending cron job,
+     * even when several summary intervals or recipients are configured.
+     *
+     * @param array<string, array<int, string>> $recipients
+     * @return void
+     */
+    private function scheduleNextSummary(array $recipients): void
+    {
+        if (empty($recipients)) {
+            return;
+        }
+
+        $intervalsByTimestamp = array();
+
+        foreach (array_keys($recipients) as $interval) {
+            $timestamp = $this->getScheduleTimestamp($interval);
+            $intervalsByTimestamp[$timestamp][] = $interval;
+        }
+
+        ksort($intervalsByTimestamp, SORT_NUMERIC);
+        $timestamp = array_key_first($intervalsByTimestamp);
+
+        wp_schedule_single_event(
+            $timestamp,
+            'customer-feedback/email_summary',
+            array($intervalsByTimestamp[$timestamp]),
+        );
+    }
+
+    /**
+     * Get the next run time for a summary schedule.
+     *
+     * All summaries run at 10:00 in the site's configured timezone. Weekly
+     * summaries are anchored to Monday and monthly summaries to the first day
+     * of the month, rather than to the time the options page was last saved.
+     *
+     * @param string $interval
+     * @return int
+     */
+    private function getScheduleTimestamp(string $interval): int
+    {
+        $now = new \DateTimeImmutable('now', wp_timezone());
+
+        if ($interval === 'weekly') {
+            $scheduled = $now->modify('monday this week')->setTime(10, 0);
+
+            if ($scheduled <= $now) {
+                $scheduled = $scheduled->modify('next monday');
+            }
+
+            return $scheduled->getTimestamp();
+        }
+
+        if ($interval === 'monthly') {
+            $scheduled = $now->modify('first day of this month')->setTime(10, 0);
+
+            if ($scheduled <= $now) {
+                $scheduled = $scheduled->modify('first day of next month');
+            }
+
+            return $scheduled->getTimestamp();
+        }
+
+        $scheduled = $now->setTime(10, 0);
+
+        if ($scheduled <= $now) {
+            $scheduled = $scheduled->modify('+1 day');
+        }
+
+        return $scheduled->getTimestamp();
+    }
+
+    /**
+     * Send all summaries that are due and queue the next single cron event.
+     *
+     * @param array<int, string> $intervals
+     * @return void
+     */
+    public function emailSummary($intervals = array()): void
+    {
+        $recipients = $this->getSummaryRecipients();
+
+        // Replace an event created by versions that scheduled one job per
+        // recipient. The next run will use the consolidated event instead.
+        if (!is_array($intervals)) {
+            wp_clear_scheduled_hook('customer-feedback/email_summary');
+            $this->scheduleNextSummary($recipients);
+            return;
+        }
+
+        foreach ($intervals as $interval) {
+            if (empty($recipients[$interval])) {
+                continue;
+            }
+
+            $this->sendSummary($recipients[$interval], $interval);
+        }
+
+        $this->scheduleNextSummary($recipients);
+    }
+
+    /**
+     * Send one summary to all recipients for an interval.
+     *
+     * @param array<int, string> $recipients
+     * @param string $interval
+     * @return void
+     */
+    private function sendSummary(array $recipients, string $interval): void
     {
         $report = null;
         $from = null;
@@ -110,12 +208,13 @@ class Summary
         if (!empty($report) && !empty($hasContent)) {
             $report = '<html><body style="background:#fff;padding: 50px; font-family: Arial, Verdana, sans-serif;">' . $report . '</body></html>';
             wp_mail(
-                $email,
+                get_option('admin_email'),
                 __('Feedback summary', 'customer-feedback') . ' (' . get_option('blogname') . ')',
                 $report,
                 array(
                     'Content-Type: text/html; charset=UTF-8',
                     'From: ' . get_option('admin_email'),
+                    'Bcc: ' . implode(', ', array_unique($recipients)),
                 ),
             );
         }
