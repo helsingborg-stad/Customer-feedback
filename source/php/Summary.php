@@ -141,7 +141,7 @@ class Summary
             $scheduled = $now->modify($day . ' this week')->setTime($hour, $minute);
 
             if ($scheduled <= $now) {
-                $scheduled = $scheduled->modify('+1 week');
+                $scheduled = $scheduled->modify('+1 week')->setTime($hour, $minute);
             }
 
             return $scheduled->getTimestamp();
@@ -166,7 +166,7 @@ class Summary
         $scheduled = $now->setTime($hour, $minute);
 
         if ($scheduled <= $now) {
-            $scheduled = $scheduled->modify('+1 day');
+            $scheduled = $scheduled->modify('+1 day')->setTime($hour, $minute);
         }
 
         return $scheduled->getTimestamp();
