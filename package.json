@@ -58,5 +58,9 @@
         "transformIgnorePatterns": [
             "node_modules/(?!(.*\\.mjs$))"
         ]
+    },
+    "overrides": {
+        "glob": "^14.0.9",
+        "minimatch": "^11.0.13"
     }
 }
