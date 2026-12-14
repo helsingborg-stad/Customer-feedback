@@ -98,7 +98,7 @@ namespace CustomerFeedback {
             $this->assertSame((new DateTimeImmutable($expected, $timezone))->getTimestamp(), $timestamp);
         }
 
-        public function scheduleCases(): array
+        public static function scheduleCases(): array
         {
             return [
                 ['daily|monday|09:30', '2026-03-28 10:00', '2026-03-29 09:30'],
