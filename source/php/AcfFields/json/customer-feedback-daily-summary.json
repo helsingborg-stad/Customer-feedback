@@ -60,6 +60,40 @@
 						"ajax": 0,
 						"placeholder": "",
 						"return_format": "value"
+					},
+					{
+						"key": "field_customer_feedback_summary_day",
+						"label": "Day of week",
+						"name": "day_of_week",
+						"type": "select",
+						"instructions": "Monthly summaries are sent on the first selected weekday of the month.",
+						"required": 0,
+						"conditional_logic": [
+							[{"field": "field_591c50317fdbb", "operator": "==", "value": "weekly"}],
+							[{"field": "field_591c50317fdbb", "operator": "==", "value": "monthly"}]
+						],
+						"choices": {
+							"": "Default",
+							"monday": "Monday",
+							"tuesday": "Tuesday",
+							"wednesday": "Wednesday",
+							"thursday": "Thursday",
+							"friday": "Friday",
+							"saturday": "Saturday",
+							"sunday": "Sunday"
+						},
+						"default_value": "",
+						"return_format": "value"
+					},
+					{
+						"key": "field_customer_feedback_summary_time",
+						"label": "Time of day",
+						"name": "time_of_day",
+						"type": "time_picker",
+						"instructions": "Uses the site timezone.",
+						"required": 0,
+						"display_format": "H:i",
+						"return_format": "H:i"
 					}
 				],
 				"min": 0,

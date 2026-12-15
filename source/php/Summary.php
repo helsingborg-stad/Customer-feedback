@@ -13,7 +13,8 @@ class Summary
         add_action('admin_menu', array($this, 'addPage'));
 
         // Cron stuff
-        add_action('customer-feedback/email_summary', array($this, 'emailSummary'), 10, 2);
+        add_action('customer-feedback/email_summary_v2', array($this, 'emailSummary'));
+        add_action('init', array($this, 'migrateSchedule'));
 
         // Schedule on save
         add_action('acf/save_post', array($this, 'schedule'), 20);
@@ -31,7 +32,25 @@ class Summary
         }
 
         wp_unschedule_hook('customer-feedback/email_summary');
-        wp_clear_scheduled_hook('customer-feedback/email_summary');
+        wp_unschedule_hook('customer-feedback/email_summary_v2');
+
+        $this->scheduleNextSummary($this->getSummaryRecipients());
+    }
+
+    /**
+     * Remove legacy events and ensure an upgraded schedule exists.
+     *
+     * @return void
+     */
+    public function migrateSchedule(): void
+    {
+        wp_unschedule_hook('customer-feedback/email_summary');
+
+        foreach (_get_cron_array() as $events) {
+            if (isset($events['customer-feedback/email_summary_v2'])) {
+                return;
+            }
+        }
 
         $this->scheduleNextSummary($this->getSummaryRecipients());
     }
@@ -52,11 +71,24 @@ class Summary
         $recipients = array();
 
         foreach ($summaries as $summary) {
-            if (empty($summary['email_address']) || empty($summary['interval'])) {
+            if (empty($summary['email_address']) || !in_array($summary['interval'] ?? '', array('daily', 'weekly', 'monthly'), true)) {
                 continue;
             }
 
-            $recipients[$summary['interval']][] = $summary['email_address'];
+            $day = $summary['day_of_week'] ?? '';
+            if (!in_array($day, array('monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'), true)) {
+                $day = $summary['interval'] === 'monthly' ? 'first' : 'monday';
+            }
+            if ($summary['interval'] === 'daily') {
+                $day = 'monday';
+            }
+            $time = $summary['time_of_day'] ?? '';
+            if (!is_string($time) || !preg_match('/^(?:[01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9])?$/', $time)) {
+                $time = '10:00';
+            }
+            $time = substr($time, 0, 5);
+            $key = implode('|', array($summary['interval'], $day, $time));
+            $recipients[$key][] = $summary['email_address'];
         }
 
         return $recipients;
@@ -77,9 +109,9 @@ class Summary
 
         $intervalsByTimestamp = array();
 
-        foreach (array_keys($recipients) as $interval) {
-            $timestamp = $this->getScheduleTimestamp($interval);
-            $intervalsByTimestamp[$timestamp][] = $interval;
+        foreach (array_keys($recipients) as $schedule) {
+            $timestamp = $this->getScheduleTimestamp($schedule);
+            $intervalsByTimestamp[$timestamp][] = $schedule;
         }
 
         ksort($intervalsByTimestamp, SORT_NUMERIC);
@@ -87,7 +119,7 @@ class Summary
 
         wp_schedule_single_event(
             $timestamp,
-            'customer-feedback/email_summary',
+            'customer-feedback/email_summary_v2',
             array($intervalsByTimestamp[$timestamp]),
         );
     }
@@ -95,41 +127,46 @@ class Summary
     /**
      * Get the next run time for a summary schedule.
      *
-     * All summaries run at 10:00 in the site's configured timezone. Weekly
-     * summaries are anchored to Monday and monthly summaries to the first day
-     * of the month, rather than to the time the options page was last saved.
-     *
-     * @param string $interval
+     * @param string $schedule Interval, weekday and time separated by pipes.
+     * @param \DateTimeImmutable|null $now Current time, or null to use the site clock.
      * @return int
      */
-    private function getScheduleTimestamp(string $interval): int
+    private function getScheduleTimestamp(string $schedule, ?\DateTimeImmutable $now = null): int
     {
-        $now = new \DateTimeImmutable('now', wp_timezone());
+        [$interval, $day, $time] = explode('|', $schedule);
+        [$hour, $minute] = array_map('intval', explode(':', $time));
+        $now = $now ?? new \DateTimeImmutable('now', wp_timezone());
 
         if ($interval === 'weekly') {
-            $scheduled = $now->modify('monday this week')->setTime(10, 0);
+            $scheduled = $now->modify($day . ' this week')->setTime($hour, $minute);
 
             if ($scheduled <= $now) {
-                $scheduled = $scheduled->modify('next monday');
+                $scheduled = $scheduled->modify('+1 week')->setTime($hour, $minute);
             }
 
             return $scheduled->getTimestamp();
         }
 
         if ($interval === 'monthly') {
-            $scheduled = $now->modify('first day of this month')->setTime(10, 0);
+            $scheduled = $now->modify('first day of this month')->setTime($hour, $minute);
+            if ($day !== 'first') {
+                $scheduled = $scheduled->modify('first ' . $day . ' of this month')->setTime($hour, $minute);
+            }
 
             if ($scheduled <= $now) {
-                $scheduled = $scheduled->modify('first day of next month');
+                $scheduled = $now->modify('first day of next month')->setTime($hour, $minute);
+                if ($day !== 'first') {
+                    $scheduled = $scheduled->modify('first ' . $day . ' of this month')->setTime($hour, $minute);
+                }
             }
 
             return $scheduled->getTimestamp();
         }
 
-        $scheduled = $now->setTime(10, 0);
+        $scheduled = $now->setTime($hour, $minute);
 
         if ($scheduled <= $now) {
-            $scheduled = $scheduled->modify('+1 day');
+            $scheduled = $scheduled->modify('+1 day')->setTime($hour, $minute);
         }
 
         return $scheduled->getTimestamp();
@@ -138,27 +175,20 @@ class Summary
     /**
      * Send all summaries that are due and queue the next single cron event.
      *
-     * @param array<int, string> $intervals
+     * @param array<int, string> $schedules
      * @return void
      */
-    public function emailSummary($intervals = array()): void
+    public function emailSummary($schedules = array()): void
     {
         $recipients = $this->getSummaryRecipients();
 
-        // Replace an event created by versions that scheduled one job per
-        // recipient. The next run will use the consolidated event instead.
-        if (!is_array($intervals)) {
-            wp_clear_scheduled_hook('customer-feedback/email_summary');
-            $this->scheduleNextSummary($recipients);
-            return;
-        }
-
-        foreach ($intervals as $interval) {
-            if (empty($recipients[$interval])) {
+        foreach ($schedules as $schedule) {
+            if (empty($recipients[$schedule])) {
                 continue;
             }
 
-            $this->sendSummary($recipients[$interval], $interval);
+            [$interval] = explode('|', $schedule);
+            $this->sendSummary($recipients[$schedule], $interval);
         }
 
         $this->scheduleNextSummary($recipients);
@@ -201,7 +231,10 @@ class Summary
             $hasContent = !empty($report) ? true : false;
         } else {
             [$rendered, $hasContent] = $this->renderReport($from, $to, true);
-            $report = self::$resultCache[$interval] = $rendered;
+            $report = $rendered;
+            if ($hasContent) {
+                self::$resultCache[$interval] = $rendered;
+            }
         }
 
         //Send non empty reports
